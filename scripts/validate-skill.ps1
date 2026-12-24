@@ -1,7 +1,7 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [string]$SkillPath = (Join-Path $PSScriptRoot '..'),
+    [string]$SkillPath,
 
     [switch]$Public
 )
@@ -21,6 +21,10 @@ function Add-Issue {
 }
 
 try {
+    # В Windows PowerShell 5.1 $PSScriptRoot пуст в значениях параметров по умолчанию.
+    if (-not $SkillPath) {
+        $SkillPath = Join-Path $PSScriptRoot '..'
+    }
     $root = (Resolve-Path -LiteralPath $SkillPath).Path
     $skillFile = Join-Path $root 'SKILL.md'
     $changelogFile = Join-Path $root 'CHANGELOG.md'
@@ -81,6 +85,24 @@ try {
         }
     }
     Add-Check 'все пути references/*.md и user-context/*.md существуют'
+
+    foreach ($markdownFile in ($markdownFiles | Where-Object { $_.Name -ne 'CHANGELOG.md' })) {
+        $text = Get-Content -LiteralPath $markdownFile.FullName -Raw -Encoding UTF8
+        foreach ($match in [regex]::Matches($text, '(?:scripts|hooks)/[A-Za-z0-9_.-]+\.(?:ps1|json)')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $root $match.Value) -PathType Leaf)) {
+                Add-Issue "Ссылка на отсутствующий файл: $($markdownFile.FullName) -> $($match.Value)"
+            }
+        }
+    }
+    Add-Check 'проверены ссылки на файлы scripts/ и hooks/'
+
+    foreach ($scriptFile in @(Get-ChildItem -LiteralPath (Join-Path $root 'scripts') -File -Filter '*.ps1')) {
+        $bytes = [System.IO.File]::ReadAllBytes($scriptFile.FullName)
+        if ($bytes.Length -lt 3 -or $bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF) {
+            Add-Issue "Скрипт должен быть сохранён в UTF-8 с BOM: $($scriptFile.Name)"
+        }
+    }
+    Add-Check 'проверена кодировка скриптов'
 
     $allMarkdownText = ($markdownFiles | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 }) -join "`n"
     $referenceFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'references') -Recurse -File -Filter '*.md')
