@@ -37,15 +37,34 @@ $tokenRegex = [regex]::new(@'
 |(?<MethodEnd>(?<![\w.])(?:КонецПроцедуры|КонецФункции|EndProcedure|EndFunction)\b)
 |(?<EmptyException>(?<![\w.])(?:Исключение|Except)\b[\s;]*(?:КонецПопытки|EndTry)\b)
 |(?<Query>\w*(?:Запрос|Query)\w*\s*\.\s*(?:ВыполнитьПакет|Выполнить|ExecuteBatch|Execute)\s*\()
-|(?<GetObject>\.\s*(?:ПолучитьОбъект|GetObject)\s*\()
+|(?<ObjectVariable>(?<![\w.])(?<Name>\w+)\s*=\s*\w+(?:\s*\.\s*\w+(?:\s*\([^()]*\))?)*?\s*\.\s*(?:ПолучитьОбъект|GetObject)\s*\(\s*\)\s*;)
+|(?<ObjectChain>\.\s*(?:ПолучитьОбъект|GetObject)\s*\(\s*\)\s*\.\s*\w+\b(?!\s*\())
 |(?<Dynamic>(?<![\w.]|\.\s+)(?:(?:Выполнить|Execute)\b|(?:Вычислить|Eval)\s*\())
 '@, ($options -bor [System.Text.RegularExpressions.RegexOptions]::IgnorePatternWhitespace))
 
 $messages = @{
     'QUERY-IN-LOOP' = 'Выполнение запроса внутри цикла может многократно обращаться к СУБД; проверьте возможность пакетного запроса или переноса выполнения.'
-    'OBJECT-IN-LOOP' = 'Получение объекта внутри цикла читает его целиком; если объект не записывается, проверьте возможность получить данные запросом.'
+    'OBJECT-READ-ONLY' = 'ПолучитьОбъект() читает объект целиком, а в этом методе видно только чтение его реквизитов; проверьте, не достаточно ли запроса нужных полей.'
     'DYNAMIC-EXECUTION' = 'Найдено динамическое выполнение кода; проверьте допустимость, источник текста и возможность безопасной альтернативы.'
     'EMPTY-EXCEPTION' = 'Блок Исключение выглядит пустым; проверьте, не теряется ли причина ошибки.'
+}
+
+$methodEndRegex = [regex]::new('(?<![\w.])(?:КонецПроцедуры|КонецФункции|EndProcedure|EndFunction)\b', $options)
+
+# Истина, только если после получения объекта видно лишь чтение его реквизитов.
+# Вызов метода объекта, запись движений, передача или возврат переменной означают, что объект может быть нужен.
+function Test-ReadOnlyUse {
+    param([string]$Code, [int]$Start, [string]$Name)
+
+    $end = $methodEndRegex.Match($Code, $Start)
+    $length = $(if ($end.Success) { $end.Index } else { $Code.Length }) - $Start
+    $scope = $Code.Substring($Start, $length)
+    $variable = '(?<![\w.]|\.\s+)' + [regex]::Escape($Name) + '\b'
+
+    if ([regex]::IsMatch($scope, "$variable\s*\.\s*\w+\s*\(", $options)) { return $false }
+    if ([regex]::IsMatch($scope, "$variable(?:\s*\.\s*\w+)+?\s*\.\s*(?:Записать|Write)\s*\(", $options)) { return $false }
+    if ([regex]::IsMatch($scope, "$variable(?!\s*(?:\.|\[|=|<>))", $options)) { return $false }
+    return [regex]::IsMatch($scope, "$variable\s*[.\[]", $options)
 }
 
 $maskLiteral = [System.Text.RegularExpressions.MatchEvaluator] {
@@ -74,7 +93,10 @@ foreach ($file in $files) {
         elseif ($token.Groups['EmptyException'].Success) { $rule = 'EMPTY-EXCEPTION' }
         elseif ($token.Groups['Dynamic'].Success) { $rule = 'DYNAMIC-EXECUTION' }
         elseif ($token.Groups['Query'].Success) { if ($loopDepth -gt 0) { $rule = 'QUERY-IN-LOOP' } }
-        elseif ($token.Groups['GetObject'].Success) { if ($loopDepth -gt 0) { $rule = 'OBJECT-IN-LOOP' } }
+        elseif ($token.Groups['ObjectChain'].Success) { $rule = 'OBJECT-READ-ONLY' }
+        elseif ($token.Groups['ObjectVariable'].Success) {
+            if (Test-ReadOnlyUse $code ($token.Index + $token.Length) $token.Groups['Name'].Value) { $rule = 'OBJECT-READ-ONLY' }
+        }
 
         if ($rule) {
             $findings.Add([pscustomobject]@{ File = $file.FullName; Line = $line; Rule = $rule })

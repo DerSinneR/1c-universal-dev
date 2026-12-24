@@ -9,7 +9,7 @@ Skill для Claude Code и Codex: разработка и анализ реше
 - agents/openai.yaml — имя, описание и настройки вызова skill.
 - scripts/validate-skill.ps1 — проверка целостности пакета и публичной папки без изменения файлов.
 - scripts/check-bsl.ps1 — эвристический поиск кандидатов на ревью в файлах BSL без их изменения.
-- scripts/test-check-bsl.ps1 и tests/check-bsl-cases.bsl — проверка сканера на примерах.
+- scripts/test-check-bsl.ps1 и tests/check-bsl-cases.bsl — регрессионная проверка самого сканера; полноту анализа кода она не оценивает.
 - XML-каталоги-шаблоны для внешних отчётов и обработок.
 
 Локальные пользовательские настройки не входят в репозиторий. Созданный при использовании файл user-context/user-preferences.yaml игнорируется Git.
